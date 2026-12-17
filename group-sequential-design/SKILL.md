@@ -1,71 +1,42 @@
 ---
 name: group-sequential-design
-description: >
-  Design group sequential clinical trials for survival endpoints (OS, PFS, DFS) with interim analyses,
-  spending functions, boundaries, multiplicity, and event/enrollment prediction. Also recalculates
-  interim and final-analysis boundaries when actual event counts at a database lock differ from plan
-  (overrun/underrun). Triggers on: Phase 3 trial design, sample size/events for survival endpoints, alpha spending, group sequential design, interim analysis planning, enrollment/event timeline prediction, or boundary recalculation at actual event counts for clinical trials.
+description: Plan survival group sequential trials (OS/PFS/DFS), alpha spending and interim boundaries; recalculate at database lock, predict event times and evaluate delayed effects or other non-proportional hazards (NPH).
 license: MIT
-compatibility: R >= 4.1 with gsDesign >= 4.0; lrstat for verification.
+compatibility: R >= 4.1 with gsDesign >= 4.0, gsDesign2 >= 1.2, jsonlite; lrstat for simulation, Python with python-docx for reports.
 ---
 
-## Scope and workflow
+Fixed hypotheses and preplanned looks only. Stop for adaptive changes to arms, populations, sample size or randomization. For new designs ask one missing input at a time: setting, populations and prevalence, endpoints, allocation, survival and HR, alpha, gates and recycling, triggers, spending, power, futility, accrual, N limits, dropout, follow-up and gaps. Confirm unless automated or already confirmed. Never recycle to a gate prerequisite.
 
-Use for fixed hypotheses, survival endpoints, planned analyses and pre-specified spending. Stop for outcome-driven changes to sample size, arms, populations, hypotheses or randomization. Clarify ambiguous adaptation. At database lock skip design intake and use the lock procedure below.
+For standalone calculations skip intake. Run the matching command from this skill directory with the user's values. R CLIs return JSON for one-sided 1:1 efficacy-only designs; use cumulative event counts and monthly units.
 
-## Planning
+**Event timing or fixed PH design under NPH** (gsDesign2 expected_time and gs_power_ahr):
+`Rscript scripts/gsd_ahr.R events=120,240 rates=5,20 months=3,18 median=12 hr=1,.7 cuts=3 dropout=.001 alpha=.025 spend=LDOF`
 
-Ask one missing input at a time, without inventing defaults. Confirm the disease/setting, populations and hypotheses, allocation, control survival, benefit, alpha and multiplicity, analysis triggers and fractions, spending family, power, futility, accrual ramp, feasible N, dropout, follow-up and gaps. Summarize for confirmation; skip confirmation for automated or already confirmed inputs.
+Use true HRs separated by cut times since randomization; omit cuts for constant HR. Dropout is a hazard. For timing alone omit alpha and spend; read `looks[].time` from enrollment start. For fixed Zs replace spend with `upper=2.96,1.97`. Top-level ahr and power are final AHR and trial rejection probability without futility.
 
-For fixed N derive event timing from accrual and survival, not vice versa. Enforce enrollment end plus minimum follow-up and between-look gaps; warn before accepting an interim during enrollment. Recompute actual events if calendar constraints bind. Distinguish power-driven sizing from power at fixed events. Show binding constraints and trade-offs, including any infeasible N. Keep non-proportional hazards as sensitivity analyses of the fixed PH design.
+**Database lock**: require unchanged spending, non-informative timing and independent increments with information proportional to events. Run per hypothesis, using observed locks to date:
+`Rscript scripts/gsd_recalc.R plan=200,400 observed=215,390 alpha=.025 spend=LDOF`
 
-For one-sided efficacy-only 1:1 PH designs with supplied cumulative events, HR and spending function:
+Compare planned and updated Zs. `p` is H0 first crossing, `corr_den` refers to interim vs final. Projected looks are not locks. Both commands also accept `spend=LDPocock` or `spend=HSD gamma=-4`.
 
-```r
-library(gsDesign)
-plan <- function(events, hr, alpha, spending) {
-  k <- length(events)
-  d <- gsDesign(k=k, test.type=1, alpha=alpha, sfu=spending,
-                n.I=events, maxn.IPlan=events[k], delta=log(1/hr)/2)
-  list(events=d$n.I, upper=d$upper$bound, power=sum(d$upper$prob[,2]))
-}
-```
+**Subgroup event probability** at a given month (R helper):
+`Rscript -e 'source("scripts/compute_event_prob.R"); print(compute_event_prob(35,log(2)/8,.69,.001,c(5,20),c(3,18)))'`
 
-For multiple hypotheses confirm gates, alpha allocation and recycling. Validate transitions before computing boundaries; never route alpha to a gate prerequisite. Use actual subgroup prevalence; derive non-triggering information at the shared analysis time. For a complete new design verify H1 power, H0 error, events and timing by independent lrstat simulation before delivery. Investigate discrepancies. Keep scripts, results JSON, verification and report together; source reported values from computed results.
+**Complete designs**: verify power, alpha, events and timing independently with lrstat before delivery. Investigate discrepancies. Keep scripts and verification with results. For Word, map computed results to the template's gsd_results.json in the output directory:
+`python scripts/gsd_report_template.py output`
 
-## Database lock
+## Shared analyses
 
-Require unchanged hypotheses and pre-specified non-informative timing, independent increments and information proportional to events. Confirm the protocol spending function and alpha. Stop if an interim exhausts alpha; resolve non-increasing counts before continuing. Binding futility requires lower boundaries in crossing probabilities. Recalculate per hypothesis and update multiplicity weights after rejections.
+Ask for information fractions only for multi-look triggers. Derive other endpoints' information at the shared calendar time and distinguish their attainable power from a sizing target. If an interim precedes enrollment completion, flag the operational risk and confirm before proceeding.
 
-Example for efficacy-only LD-OBF:
+## Feasibility
 
-```r
-library(gsDesign)
-# Planned: IA at 250 events, FA at 500 events, LD-OBF. Lock yields 290 events.
-x_ia <- gsDesign(
-  k = 2, test.type = 1, alpha = 0.025,
-  sfu = sfLDOF,
-  n.I = c(290, 500),        # observed at IA1, planned remaining
-  maxn.IPlan = 500          # IF denominator stays D_plan
-)
-u1_obs <- x_ia$upper$bound[1]   # = qnorm(1 - sfLDOF(alpha=0.025, t=290/500)$spend)
-spend_cum <- sfLDOF(alpha = 0.025, t = 290 / 500)$spend   # cumulative spend PROBABILITY
-D_obs <- 540
-fa <- gsDesign(
-  k = 2, test.type = 1, alpha = 0.025,
-  sfu = sfPoints,
-  sfupar = c(spend_cum / 0.025, 1),   # CUMULATIVE alpha fractions; last MUST be 1
-  n.I = c(290, D_obs),
-  maxn.IPlan = D_obs                  # FA at t = 1 by definition
-)
-u2_obs <- fa$upper$bound[2]
-achieved <- gsProbability(k=2, theta=0, n.I=fa$n.I, a=rep(-Inf,2), b=fa$upper$bound)$upper$prob[,1]
-stopifnot(abs(fa$upper$bound[1]-u1_obs)<1e-6, abs(sum(achieved)-0.025)<1e-6)
-```
+Vary the last accrual period within the feasible N range. Treat minimum follow-up and analysis gaps as lower bounds. When a constraint delays a look, recompute events and show which constraint binds.
 
-Common evaluation traps: total power of a fixed-boundary design is the LAST cumulative row of
-the upper crossing-probability matrix (gsProbability, gs_power_ahr), never the sum of per-look
-increments; interim spending keeps the planned FA denominator while the final analysis sits at
-t = 1 on observed events.
+## Sensitivity
 
-Report planned and actual events, spending times, cumulative spend, Z and applicable HR boundaries side by side. Verify total spend before release.
+If delayed effects erode power, compare later looks at fixed event targets by varying accrual. Show study duration and AHR together; a larger sample can bring analyses forward before benefit matures.
+
+## Revisions
+
+For design changes compare timing, power, boundaries and N side by side. Confirm any newly free assumptions before re-optimizing.
