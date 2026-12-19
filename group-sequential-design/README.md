@@ -135,7 +135,31 @@ Files are read lazily during execution — only loaded when the workflow reaches
 
 [MIT](LICENSE)
 
-## Token and cost model (hypothetical)
+## Token and cost model (measured; amended 2026-12-18)
+
+**Amendment from an independent expert benchmark.** BENCHMARK.md (contributed by
+@eric-zhang16 via PR #1) graded this branch, the upstream skill, and no skill on six
+statistician-authored TrialDesignBench 1.7.2 cases (Claude Code + Haiku 5.5, 2 attempts/arm,
+full-session billing at list prices). Results:
+
+- **Parity and value hold on expert rubrics.** Reward: upstream 0.874, slim 0.861 (within
+  their stated noise floor), no-skill 0.767. Content scores of all arms within 0.025. Both
+  documented arms beat no skill; the gap comes mostly from no-skill attempts failing
+  blocking contract checks. Byte-cutting did not cost measured accuracy on expert ground truth.
+- **The total-cost sign flips on long agentic workloads.** Upstream cost $0.27/attempt vs
+  slim $0.33, because slim runs averaged 31.1 tool turns vs 16.8: FAT's worked examples serve
+  as ready-made code, and guidance-only docs send the agent to re-derive them by trial and
+  error. Every extra turn re-prefills the whole conversation, so turn count, not doc bytes,
+  dominates the bill. The "5.6 fewer turns for slim" measured in our short-answer battery did
+  not replicate in reproduction tasks with background simulations.
+- **Where the model below still applies:** short bounded queries (single-shot answers, JSON
+  sweeps) where the doc block is the conversation's bulk. Where it does not: multi-hour
+  reproduction tasks. Both measurements point to the same remedy, and it is already built:
+  branch slim-v2 ships the procedures as self-checking CLIs (3,988 B docs) instead of
+  guidance prose, restoring FAT's turn economy at 1/60th the bytes. It has not yet been
+  tested on TrialDesignBench.
+
+Original doc-prefill model (measured on the 30-run short-task battery):
 
 If this slim variant is confirmed on par with the full documentation (see the eval data in
 RConsortium/pharma-skills#235), the saving is not one-time — agentic sessions re-prefill the
