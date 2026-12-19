@@ -94,3 +94,40 @@ efficacy_only <- gsDesign(k = 2, test.type = 1, alpha = .025, beta = .1, sfu = s
 near(efficacy_only$n.I[2] / efficacy_only$n.fix, 1.00342, 5e-5)
 one_look <- gsSurv(k = 1)
 stopifnot(inherits(one_look, 'gsSurv'), length(one_look$n.I) == 1L)
+
+# Test the copy-and-edit workflow, including paths with spaces and the last-line contract.
+root <- dirname(normalizePath(scripts))
+examples <- list.files(file.path(root, 'examples'), pattern = '\\.R$', full.names = TRUE)
+required <- c('fixed', 'sequential', 'multiplicity', 'lock', 'delayed', 'timeline', 'report')
+stopifnot(all(paste0(required, '.R') %in% basename(examples)))
+skill <- readLines(file.path(root, 'SKILL.md'), encoding = 'UTF-8')
+run_example <- function(src) {
+  stopifnot(any(grepl(paste0('examples/', basename(src)), skill, fixed = TRUE)),
+            any(grepl('EDIT HERE', readLines(src, n = 5), fixed = TRUE)))
+  copy <- tempfile('example copy ', fileext = '.R')
+  on.exit(unlink(copy))
+  stopifnot(file.copy(src, copy))
+  started <- proc.time()[['elapsed']]
+  out <- system2(file.path(R.home('bin'), 'Rscript'),
+                 c('--vanilla', shQuote(copy), shQuote(root)),
+                 stdout = TRUE, stderr = '', timeout = 60)
+  elapsed <- proc.time()[['elapsed']] - started
+  message(sprintf('%s (%.2fs)', basename(src), elapsed))
+  stopifnot(is.null(attr(out, 'status')), elapsed < 60, length(out) > 0,
+            jsonlite::validate(tail(out, 1)))
+  jsonlite::fromJSON(tail(out, 1))
+}
+results <- setNames(lapply(examples, run_example), tools::file_path_sans_ext(basename(examples)))
+near(results$fixed$events, ceiling(nEvents(hr = .75, alpha = .025, beta = .1)))
+near(results$sequential$power, .9)
+near(results$sequential$looks$alpha_spent[3], .025)
+near(results$lock$looks$z, fa$looks$z)
+near(results$delayed$power, a$power)
+near(results$delayed$ahr, a$ahr)
+near(results$timeline$looks$time[2], ph$looks$time)
+near(results$report$looks$alpha_spent[3], .025)
+stopifnot(results$multiplicity$global_null_fwer > .01,
+          results$multiplicity$global_null_fwer < .022,
+          results$multiplicity$all_success_power > .79,
+          results$multiplicity$all_success_power < .90)
+message('check_anchors: PASS')
